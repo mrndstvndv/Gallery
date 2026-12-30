@@ -168,7 +168,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private var mIsThirdPartyIntent = false
     private var mIsGettingDirs = false
     private var mLoadedInitialPhotos = false
-    private var mShouldStopFetching = false
     private var mWasDefaultFolderChecked = false
     private var mWasMediaManagementPromptShown = false
     private var mLatestMediaIds = Pair(0L, 0L)
@@ -625,7 +624,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             return
         }
 
-        mShouldStopFetching = true
+        mLastMediaFetcher?.shouldStop = true
         mIsGettingDirs = true
         val getImages = mIsPickImageIntent || mIsGetImageContentIntent
         val getVideos = mIsPickVideoIntent || mIsGetVideoContentIntent
@@ -663,7 +662,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private fun showFilterMediaDialog() {
         FilterMediaDialog(this) {
-            mShouldStopFetching = true
+            mLastMediaFetcher?.shouldStop = true
             binding.directoriesRefreshLayout.isRefreshing = true
             binding.directoriesGrid.adapter = null
             getDirectories()
@@ -1093,7 +1092,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private fun gotDirectories(newDirs: ArrayList<Directory>) {
         mIsGettingDirs = false
-        mShouldStopFetching = false
 
         // if hidden item showing is disabled but all Favorite items are hidden, hide the Favorites folder
         if (!config.shouldShowHidden) {
@@ -1120,7 +1118,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         // cached folders have been loaded, recheck folders one by one starting with the first displayed
         mLastMediaFetcher?.shouldStop = true
-        mLastMediaFetcher = MediaFetcher(applicationContext)
+        val mediaFetcher = MediaFetcher(applicationContext)
+        mLastMediaFetcher = mediaFetcher
         val getImages = mIsPickImageIntent || mIsGetImageContentIntent
         val getVideos = mIsPickVideoIntent || mIsGetVideoContentIntent
         val getImagesOnly = getImages && !getVideos
@@ -1133,8 +1132,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         val tempFolderPath = config.tempFolderPath
         val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
         val dirPathsToRemove = ArrayList<String>()
-        val lastModifieds = mLastMediaFetcher!!.getLastModifieds()
-        val dateTakens = mLastMediaFetcher!!.getDateTakens()
+        val lastModifieds = mediaFetcher.getLastModifieds()
+        val dateTakens = mediaFetcher.getDateTakens()
 
         if (
             config.showRecycleBinAtFolders
@@ -1168,7 +1167,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         // fetch files from MediaStore only, unless the app has the MANAGE_EXTERNAL_STORAGE permission on Android 11+
-        val android11Files = mLastMediaFetcher?.getAndroid11FolderMedia(
+        val android11Files = mediaFetcher.getAndroid11FolderMedia(
             isPickImage = getImagesOnly,
             isPickVideo = getVideosOnly,
             favoritePaths = favoritePaths,
@@ -1178,7 +1177,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         )
         try {
             for (directory in dirs) {
-                if (mShouldStopFetching || isDestroyed || isFinishing) {
+                if (mediaFetcher.shouldStop || isDestroyed || isFinishing) {
                     return
                 }
 
@@ -1195,7 +1194,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                             || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
                             || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
 
-                val curMedia = mLastMediaFetcher!!.getFilesFrom(
+                val curMedia = mediaFetcher.getFilesFrom(
                     curPath = directory.path,
                     isPickImage = getImagesOnly,
                     isPickVideo = getVideosOnly,
@@ -1208,6 +1207,11 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     dateTakens = dateTakens,
                     android11Files = android11Files
                 )
+
+                // an interrupted fetch returns incomplete media, do not mistake it for an emptied folder
+                if (mediaFetcher.shouldStop) {
+                    return
+                }
 
                 val newDir = if (curMedia.isEmpty()) {
                     if (directory.path != tempFolderPath) {
@@ -1284,7 +1288,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         } catch (ignored: Exception) {
         }
 
-        val foldersToScan = mLastMediaFetcher!!.getFoldersToScan()
+        val foldersToScan = mediaFetcher.getFoldersToScan()
         foldersToScan.remove(FAVORITES)
         foldersToScan.add(0, FAVORITES)
         if (config.showRecycleBinAtFolders) {
@@ -1304,7 +1308,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         // check the remaining folders which were not cached at all yet
         for (folder in foldersToScan) {
-            if (mShouldStopFetching || isDestroyed || isFinishing) {
+            if (mediaFetcher.shouldStop || isDestroyed || isFinishing) {
                 return
             }
 
@@ -1320,7 +1324,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
                     || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
 
-            val newMedia = mLastMediaFetcher!!.getFilesFrom(
+            val newMedia = mediaFetcher.getFilesFrom(
                 curPath = folder,
                 isPickImage = getImagesOnly,
                 isPickVideo = getVideosOnly,
@@ -1333,6 +1337,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 dateTakens = dateTakens,
                 android11Files = android11Files
             )
+
+            if (mediaFetcher.shouldStop) {
+                return
+            }
 
             if (newMedia.isEmpty()) {
                 continue

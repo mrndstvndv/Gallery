@@ -23,6 +23,7 @@ import java.util.Calendar
 import java.util.Locale
 
 class MediaFetcher(val context: Context) {
+    @Volatile
     var shouldStop = false
 
     // on Android 11 we fetch all files at once from MediaStore and have it split by folder, use it if available

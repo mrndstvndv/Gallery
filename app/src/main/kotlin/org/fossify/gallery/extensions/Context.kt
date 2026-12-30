@@ -1047,6 +1047,7 @@ fun Context.updateDBDirectory(directory: Directory) {
     try {
         directoryDB.updateDirectory(
             path = directory.path,
+            name = directory.name,
             thumbnail = directory.tmb,
             mediaCnt = directory.mediaCnt,
             lastModified = directory.modified,
