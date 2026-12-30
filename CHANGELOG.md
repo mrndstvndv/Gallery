@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fixed slow loading of included folders located inside hidden folders
+- Fixed high CPU usage after adding a big folder to included folders
+- Fixed constant CPU usage while the app is open at big libraries
 
 ## [1.14.3] - 2026-11-18
 ### Changed

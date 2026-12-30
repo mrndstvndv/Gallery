@@ -1,6 +1,7 @@
 package org.fossify.gallery.activities
 
 import android.database.ContentObserver
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore.Images
 import android.provider.MediaStore.Video
@@ -11,6 +12,7 @@ import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isPiePlus
+import org.fossify.commons.helpers.isQPlus
 import org.fossify.gallery.R
 import org.fossify.gallery.dialogs.StoragePermissionRequiredDialog
 import org.fossify.gallery.extensions.addPathToDB
@@ -95,8 +97,13 @@ open class SimpleActivity : BaseSimpleActivity() {
             config.lastFilepickerPath = it
             config.addIncludedFolder(it)
             callback()
-            ensureBackgroundThread {
-                scanPathRecursively(it)
+            if (isQPlus()) {
+                // scanPathRecursively() sends a broadcast for every single file, flooding the system media scanner
+                MediaScannerConnection.scanFile(applicationContext, arrayOf(it), null, null)
+            } else {
+                ensureBackgroundThread {
+                    scanPathRecursively(it)
+                }
             }
         }
     }

@@ -27,8 +27,6 @@ import org.fossify.commons.extensions.getDoesFilePathExist
 import org.fossify.commons.extensions.getFileCount
 import org.fossify.commons.extensions.getFilePublicUri
 import org.fossify.commons.extensions.getFilenameFromPath
-import org.fossify.commons.extensions.getLatestMediaByDateId
-import org.fossify.commons.extensions.getLatestMediaId
 import org.fossify.commons.extensions.getMimeType
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -123,6 +121,7 @@ import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_DAILY
 import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_MONTHLY
 import org.fossify.gallery.helpers.GROUP_DESCENDING
 import org.fossify.gallery.helpers.LOCATION_INTERNAL
+import org.fossify.gallery.helpers.LatestMediaIds
 import org.fossify.gallery.helpers.MAX_COLUMN_COUNT
 import org.fossify.gallery.helpers.MONTH_MILLISECONDS
 import org.fossify.gallery.helpers.MediaFetcher
@@ -172,8 +171,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private var mShouldStopFetching = false
     private var mWasDefaultFolderChecked = false
     private var mWasMediaManagementPromptShown = false
-    private var mLatestMediaId = 0L
-    private var mLatestMediaDateId = 0L
+    private var mLatestMediaIds = Pair(0L, 0L)
 
     // used at "Group direct subfolders" for navigation
     private var mCurrentPathPrefix = ""
@@ -1609,8 +1607,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private fun setupLatestMediaId() {
         ensureBackgroundThread {
             if (hasPermission(PERMISSION_READ_STORAGE)) {
-                mLatestMediaId = getLatestMediaId()
-                mLatestMediaDateId = getLatestMediaByDateId()
+                mLatestMediaIds = LatestMediaIds.get(applicationContext)
             }
         }
     }
@@ -1622,11 +1619,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         mLastMediaHandler.postDelayed({
             ensureBackgroundThread {
-                val mediaId = getLatestMediaId()
-                val mediaDateId = getLatestMediaByDateId()
-                if (mLatestMediaId != mediaId || mLatestMediaDateId != mediaDateId) {
-                    mLatestMediaId = mediaId
-                    mLatestMediaDateId = mediaDateId
+                val latestMediaIds = LatestMediaIds.get(applicationContext)
+                if (mLatestMediaIds != latestMediaIds) {
+                    mLatestMediaIds = latestMediaIds
                     runOnUiThread {
                         getDirectories()
                     }
