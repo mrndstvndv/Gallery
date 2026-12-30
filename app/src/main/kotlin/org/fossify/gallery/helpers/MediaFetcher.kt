@@ -57,12 +57,13 @@ class MediaFetcher(val context: Context) {
             if (curMedia.isEmpty()) {
                 val newMedia = getMediaInFolder(
                     curPath, isPickImage, isPickVideo, filterMedia, getProperDateTaken, getProperLastModified, getProperFileSize,
-                    favoritePaths, getVideoDurations, lastModifieds.clone() as HashMap<String, Long>, dateTakens.clone() as HashMap<String, Long>
+                    favoritePaths, getVideoDurations, lastModifieds, dateTakens
                 )
 
                 if (curPath == FAVORITES && isRPlus() && !isExternalStorageManager()) {
-                    val files =
-                        getAndroid11FolderMedia(isPickImage, isPickVideo, favoritePaths, true, getProperDateTaken, dateTakens.clone() as HashMap<String, Long>)
+                    val files = getAndroid11FolderMedia(
+                        isPickImage, isPickVideo, favoritePaths, true, getProperDateTaken, dateTakens
+                    )
                     newMedia.forEach { newMedium ->
                         for ((folder, media) in files) {
                             media.forEach { medium ->
@@ -289,7 +290,6 @@ class MediaFetcher(val context: Context) {
         getProperLastModified: Boolean, getProperFileSize: Boolean, favoritePaths: ArrayList<String>,
         getVideoDurations: Boolean, lastModifieds: HashMap<String, Long>, dateTakens: HashMap<String, Long>
     ): ArrayList<Medium> {
-        val media = ArrayList<Medium>()
         val isRecycleBin = folder == RECYCLE_BIN
         val deletedMedia = if (isRecycleBin) {
             context.getUpdatedDeletedMedia()
@@ -307,8 +307,11 @@ class MediaFetcher(val context: Context) {
         val files = when (folder) {
             FAVORITES -> favoritePaths.filter { showHidden || !it.contains("/.") }.map { File(it) }.toMutableList() as ArrayList<File>
             RECYCLE_BIN -> deletedMedia.map { File(it.path) }.toMutableList() as ArrayList<File>
-            else -> File(folder).listFiles()?.toMutableList() ?: return media
+            else -> File(folder).listFiles()?.toMutableList() ?: return ArrayList()
         }
+
+        val media = ArrayList<Medium>(files.size)
+        val favoritePathsSet = favoritePaths.toHashSet()
 
         for (curFile in files) {
             var file = curFile
@@ -361,7 +364,7 @@ class MediaFetcher(val context: Context) {
 
             var size = 0L
             if (checkProperFileSize || checkFileExistence) {
-                var newSize = fileSizes.remove(path)
+                var newSize = fileSizes[path]
                 if (newSize == null) {
                     newSize = file.length()
                 }
@@ -382,7 +385,7 @@ class MediaFetcher(val context: Context) {
                 }
             } else {
                 var lastModified: Long
-                var newLastModified = lastModifieds.remove(path)
+                var newLastModified = lastModifieds[path]
                 if (newLastModified == null) {
                     newLastModified = if (getProperLastModified) {
                         file.lastModified()
@@ -396,7 +399,7 @@ class MediaFetcher(val context: Context) {
                 val videoDuration = if (getVideoDurations && isVideo) context.getDuration(path) ?: 0 else 0
 
                 if (getProperDateTaken) {
-                    var newDateTaken = dateTakens.remove(path)
+                    var newDateTaken = dateTakens[path]
                     if (newDateTaken == null) {
                         newDateTaken = if (getProperLastModified) {
                             lastModified
@@ -416,7 +419,7 @@ class MediaFetcher(val context: Context) {
                     else -> TYPE_IMAGES
                 }
 
-                val isFavorite = favoritePaths.contains(path)
+                val isFavorite = favoritePathsSet.contains(path)
                 val medium = Medium(null, filename, path, file.parent, lastModified, dateTaken, size, type, videoDuration, isFavorite, 0L, 0L)
                 media.add(medium)
             }
@@ -440,6 +443,7 @@ class MediaFetcher(val context: Context) {
 
         val filterMedia = context.config.filterMedia
         val showHidden = context.config.shouldShowHidden
+        val favoritePathsSet = favoritePaths.toHashSet()
 
         val projection = arrayOf(
             Images.Media._ID,
@@ -462,7 +466,7 @@ class MediaFetcher(val context: Context) {
                 val mediaStoreId = cursor.getLongValue(Images.Media._ID)
                 val filename = cursor.getStringValue(Images.Media.DISPLAY_NAME)
                 val path = cursor.getStringValue(Images.Media.DATA)
-                if (getFavoritePathsOnly && !favoritePaths.contains(path)) {
+                if (getFavoritePathsOnly && !favoritePathsSet.contains(path)) {
                     return@queryCursor
                 }
 
@@ -513,7 +517,7 @@ class MediaFetcher(val context: Context) {
                 var dateTaken = cursor.getLongValue(Images.Media.DATE_TAKEN)
 
                 if (getProperDateTaken) {
-                    dateTaken = dateTakens.remove(path) ?: lastModified
+                    dateTaken = dateTakens[path] ?: lastModified
                 }
 
                 if (dateTaken == 0L) {
@@ -521,7 +525,7 @@ class MediaFetcher(val context: Context) {
                 }
 
                 val videoDuration = Math.round(cursor.getIntValue(MediaStore.MediaColumns.DURATION) / 1000.toDouble()).toInt()
-                val isFavorite = favoritePaths.contains(path)
+                val isFavorite = favoritePathsSet.contains(path)
                 val medium =
                     Medium(null, filename, path, path.getParentPath(), lastModified, dateTaken, size, type, videoDuration, isFavorite, 0L, mediaStoreId)
                 val parent = medium.parentPath.lowercase(Locale.getDefault())
@@ -547,6 +551,7 @@ class MediaFetcher(val context: Context) {
         val checkFileExistence = context.config.fileLoadingPriority == PRIORITY_VALIDITY
         val showHidden = context.config.shouldShowHidden
         val OTGPath = context.config.OTGPath
+        val favoritePathsSet = favoritePaths.toHashSet()
 
         for (file in files) {
             if (shouldStop) {
@@ -600,7 +605,7 @@ class MediaFetcher(val context: Context) {
                 file.uri.toString().replaceFirst("${context.config.OTGTreeUri}/document/${context.config.OTGPartition}%3A", "${context.config.OTGPath}/")
             )
             val videoDuration = if (getVideoDurations) context.getDuration(path) ?: 0 else 0
-            val isFavorite = favoritePaths.contains(path)
+            val isFavorite = favoritePathsSet.contains(path)
             val medium = Medium(null, filename, path, folder, dateModified, dateTaken, size, type, videoDuration, isFavorite, 0L, 0L)
             media.add(medium)
         }
@@ -762,40 +767,46 @@ class MediaFetcher(val context: Context) {
     }
 
     fun sortMedia(media: ArrayList<Medium>, sorting: Int) {
+        if (media.size <= 1) {
+            return
+        }
+
         if (sorting and SORT_BY_RANDOM != 0) {
             media.shuffle()
             return
         }
 
-        media.sortWith { o1, o2 ->
-            o1 as Medium
-            o2 as Medium
-            var result = when {
-                sorting and SORT_BY_NAME != 0 -> {
-                    if (sorting and SORT_USE_NUMERIC_VALUE != 0) {
-                        AlphanumericComparator().compare(o1.name.normalizeString().lowercase(Locale.getDefault()), o2.name.normalizeString().lowercase(Locale.getDefault()))
-                    } else {
-                        o1.name.normalizeString().lowercase(Locale.getDefault()).compareTo(o2.name.normalizeString().lowercase(Locale.getDefault()))
-                    }
-                }
+        if (sorting and (SORT_BY_NAME or SORT_BY_PATH) != 0) {
+            sortByStringKey(media, sorting)
+            return
+        }
 
-                sorting and SORT_BY_PATH != 0 -> {
-                    if (sorting and SORT_USE_NUMERIC_VALUE != 0) {
-                        AlphanumericComparator().compare(o1.path.lowercase(Locale.getDefault()), o2.path.lowercase(Locale.getDefault()))
-                    } else {
-                        o1.path.lowercase(Locale.getDefault()).compareTo(o2.path.lowercase(Locale.getDefault()))
-                    }
-                }
+        val comparator: Comparator<Medium> = when {
+            sorting and SORT_BY_SIZE != 0 -> compareBy { it.size }
+            sorting and SORT_BY_DATE_MODIFIED != 0 -> compareBy { it.modified }
+            else -> compareBy { it.taken }
+        }
+        media.sortWith(if (sorting and SORT_DESCENDING != 0) comparator.reversed() else comparator)
+    }
 
-                sorting and SORT_BY_SIZE != 0 -> o1.size.compareTo(o2.size)
-                sorting and SORT_BY_DATE_MODIFIED != 0 -> o1.modified.compareTo(o2.modified)
-                else -> o1.taken.compareTo(o2.taken)
-            }
-
-            if (sorting and SORT_DESCENDING != 0) {
-                result *= -1
-            }
-            result
+    private fun sortByStringKey(media: ArrayList<Medium>, sorting: Int) {
+        val locale = Locale.getDefault()
+        val byName = sorting and SORT_BY_NAME != 0
+        val keys = Array(media.size) { i ->
+            val raw = if (byName) media[i].name.normalizeString() else media[i].path
+            raw.lowercase(locale)
+        }
+        val alphanumeric = if (sorting and SORT_USE_NUMERIC_VALUE != 0) AlphanumericComparator() else null
+        val descending = sorting and SORT_DESCENDING != 0
+        val indices = Array(media.size) { it }
+        indices.sortWith { i1, i2 ->
+            val a = if (descending) keys[i2] else keys[i1]
+            val b = if (descending) keys[i1] else keys[i2]
+            alphanumeric?.compare(a, b) ?: a.compareTo(b)
+        }
+        val snapshot = Array(media.size) { media[it] }
+        for (i in indices.indices) {
+            media[i] = snapshot[indices[i]]
         }
     }
 

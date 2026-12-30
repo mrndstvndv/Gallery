@@ -34,8 +34,12 @@ class GetMediaAsynctask(
         val getProperFileSize = folderSorting and SORT_BY_SIZE != 0
         val favoritePaths = context.getFavoritePaths()
         val getVideoDurations = context.config.showThumbnailVideoDuration
-        val lastModifieds = if (getProperLastModified) getLastModifieds() else HashMap()
-        val dateTakens = if (getProperDateTaken) getDateTakens() else HashMap()
+        val lastModifieds = getTimestamps(
+            getProperLastModified, mediaFetcher::getFolderLastModifieds, mediaFetcher::getLastModifieds
+        )
+        val dateTakens = getTimestamps(
+            getProperDateTaken, mediaFetcher::getFolderDateTakens, mediaFetcher::getDateTakens
+        )
 
         val media = if (showAll) {
             val foldersToScan = mediaFetcher.getFoldersToScan().filter { it != RECYCLE_BIN && it != FAVORITES && !context.config.isFolderProtected(it) }
@@ -43,7 +47,7 @@ class GetMediaAsynctask(
             foldersToScan.forEach {
                 val newMedia = mediaFetcher.getFilesFrom(
                     it, isPickImage, isPickVideo, getProperDateTaken, getProperLastModified, getProperFileSize,
-                    favoritePaths, getVideoDurations, lastModifieds, dateTakens.clone() as HashMap<String, Long>, null
+                    favoritePaths, getVideoDurations, lastModifieds, dateTakens, null
                 )
                 media.addAll(newMedia)
             }
@@ -61,18 +65,14 @@ class GetMediaAsynctask(
     }
 
     // query the whole MediaStore only if the files can come from multiple folders
-    private fun isSingleFolder() = !showAll && mPath != FAVORITES && mPath != RECYCLE_BIN
-
-    private fun getLastModifieds() = if (isSingleFolder()) {
-        mediaFetcher.getFolderLastModifieds(mPath)
-    } else {
-        mediaFetcher.getLastModifieds()
-    }
-
-    private fun getDateTakens() = if (isSingleFolder()) {
-        mediaFetcher.getFolderDateTakens(mPath)
-    } else {
-        mediaFetcher.getDateTakens()
+    private fun getTimestamps(
+        needed: Boolean,
+        forFolder: (String) -> HashMap<String, Long>,
+        forAll: () -> HashMap<String, Long>
+    ): HashMap<String, Long> = when {
+        !needed -> HashMap()
+        !showAll && mPath != FAVORITES && mPath != RECYCLE_BIN -> forFolder(mPath)
+        else -> forAll()
     }
 
     override fun onPostExecute(media: ArrayList<ThumbnailItem>) {

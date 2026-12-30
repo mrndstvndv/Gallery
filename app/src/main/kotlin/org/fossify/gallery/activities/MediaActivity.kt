@@ -671,75 +671,68 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         val isInitialLoad = !mLoadedInitialPhotos
         mLoadedInitialPhotos = true
         ensureBackgroundThread {
+            val folderState = getFolderState()
             if (isInitialLoad) {
                 showFirstPage()
-                loadCachedMedia(forceRescan)
-            } else if (!forceRescan && isFolderUnchanged()) {
-                loadCachedMedia(false)
+                loadCachedMedia(forceRescan, folderState)
+            } else if (!forceRescan && mChangeDetector.isUnchanged(folderState)) {
+                loadCachedMedia(false, folderState)
             } else {
-                startAsyncTask()
+                startAsyncTask(folderState)
             }
         }
     }
 
+    private fun isSingleFolder() = !mShowAll && mPath !in arrayOf("", FAVORITES, RECYCLE_BIN)
+
     private fun isPickIntent() = mIsGetImageIntent || mIsGetVideoIntent || mIsGetAnyIntent
+
+    private fun isPickImagesOnly() = mIsGetImageIntent && !mIsGetVideoIntent
+
+    private fun isPickVideosOnly() = mIsGetVideoIntent && !mIsGetImageIntent
 
     private fun getFolderState() = if (mShowAll || isPickIntent()) null else mChangeDetector.getCurrentState()
 
-    private fun isFolderUnchanged(itemCount: Int? = null) = mChangeDetector.isUnchanged(getFolderState(), itemCount)
-
     // big folders take a while to load even from the cache, so show the first items while the rest is loading
     private fun showFirstPage() {
-        if (!isFirstPageSupported()) {
+        val sorting = config.getFolderSorting(mPath)
+        val unsupportedSortings = SORT_BY_NAME or SORT_BY_PATH or SORT_BY_RANDOM
+        if (!isSingleFolder() || sorting and unsupportedSortings != 0 ||
+            config.getFolderGrouping(mPath) and GROUP_BY_NONE == 0
+        ) {
             return
         }
 
         val types = when {
-            mIsGetVideoIntent && !mIsGetImageIntent -> TYPE_VIDEOS
-            mIsGetImageIntent && !mIsGetVideoIntent -> TYPE_IMAGES
+            isPickVideosOnly() -> TYPE_VIDEOS
+            isPickImagesOnly() -> TYPE_IMAGES
             else -> config.filterMedia
         }
 
         val firstPage = try {
-            mediaDB.getFirstMediaFromPath(
-                path = mPath,
-                types = types,
-                showHidden = config.shouldShowHidden,
-                sorting = config.getFolderSorting(mPath),
-                limit = FIRST_PAGE_SIZE
-            )
+            mediaDB.getFirstMediaFromPath(mPath, types, config.shouldShowHidden, sorting, FIRST_PAGE_SIZE)
         } catch (ignored: Exception) {
             return
         }
 
-        if (firstPage.isEmpty()) {
-            return
-        }
-
-        mMedia = ArrayList(firstPage)
-        runOnUiThread {
-            if (!isDestroyed) {
-                binding.loadingIndicator.hide()
-                setupAdapter()
+        if (firstPage.isNotEmpty()) {
+            mMedia = ArrayList(firstPage)
+            runOnUiThread {
+                if (!isDestroyed) {
+                    binding.loadingIndicator.hide()
+                    setupAdapter()
+                }
             }
         }
     }
 
-    private fun isFirstPageSupported(): Boolean {
-        val isSingleFolder = !mShowAll && mPath !in arrayOf("", FAVORITES, RECYCLE_BIN)
-        val unsupportedSortings = SORT_BY_NAME or SORT_BY_PATH or SORT_BY_RANDOM
-        return isSingleFolder
-                && config.getFolderSorting(mPath) and unsupportedSortings == 0
-                && config.getFolderGrouping(mPath) and GROUP_BY_NONE != 0
-    }
-
-    private fun loadCachedMedia(forceRescan: Boolean) {
+    private fun loadCachedMedia(forceRescan: Boolean, folderState: FolderChangeDetector.State?) {
         getCachedMedia(
             path = mPath,
-            getVideosOnly = mIsGetVideoIntent && !mIsGetImageIntent,
-            getImagesOnly = mIsGetImageIntent && !mIsGetVideoIntent,
+            getVideosOnly = isPickVideosOnly(),
+            getImagesOnly = isPickImagesOnly(),
             // scanning a single folder removes the invalid items too
-            removeInvalid = mShowAll || mPath == FAVORITES || mPath == RECYCLE_BIN
+            removeInvalid = !isSingleFolder()
         ) {
             if (it.isEmpty()) {
                 runOnUiThread {
@@ -749,20 +742,20 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 gotMedia(it, true)
             }
 
-            if (forceRescan || it.isEmpty() || !isFolderUnchanged(it.count { item -> item is Medium })) {
-                startAsyncTask()
+            val itemCount = it.count { item -> item is Medium }
+            if (forceRescan || it.isEmpty() || !mChangeDetector.isUnchanged(folderState, itemCount)) {
+                startAsyncTask(folderState)
             }
         }
     }
 
-    private fun startAsyncTask() {
-        val folderState = getFolderState()
+    private fun startAsyncTask(folderState: FolderChangeDetector.State?) {
         mCurrAsyncTask?.stopFetching()
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
             mPath = mPath,
-            isPickImage = mIsGetImageIntent && !mIsGetVideoIntent,
-            isPickVideo = mIsGetVideoIntent && !mIsGetImageIntent,
+            isPickImage = isPickImagesOnly(),
+            isPickVideo = isPickVideosOnly(),
             showAll = mShowAll
         ) {
             ensureBackgroundThread {
@@ -772,18 +765,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     gotMedia(newMedia, false, folderState)
 
                     // remove cached files that are no longer valid for whatever reason
-                    val newPaths = newMedia.mapNotNull { (it as? Medium)?.path }.toHashSet()
-                    val (unfavorited, invalid) = oldMedia
-                        .mapNotNull { (it as? Medium)?.path }
-                        .filter { !newPaths.contains(it) }
-                        .partition { mPath == FAVORITES && getDoesFilePathExist(it) }
-
-                    unfavorited.forEach {
-                        favoritesDB.deleteFavoritePath(it)
-                        mediaDB.updateFavorite(it, false)
-                    }
-                    invalid.chunked(DB_DELETE_CHUNK_SIZE).forEach {
-                        mediaDB.deleteMediumPaths(it)
+                    val newPaths = newMedia.mapNotNullTo(HashSet(newMedia.size)) { (it as? Medium)?.path }
+                    val invalidPaths = oldMedia.mapNotNull { (it as? Medium)?.path?.takeIf { p -> p !in newPaths } }
+                    if (invalidPaths.isNotEmpty()) {
+                        val (unfavorited, invalid) = invalidPaths.partition {
+                            mPath == FAVORITES && getDoesFilePathExist(it)
+                        }
+                        unfavorited.forEach {
+                            favoritesDB.deleteFavoritePath(it)
+                            mediaDB.updateFavorite(it, false)
+                        }
+                        invalid.chunked(DB_DELETE_CHUNK_SIZE).forEach(mediaDB::deleteMediumPaths)
                     }
                 } catch (e: Exception) {
                 }
@@ -1108,13 +1100,22 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             Thread {
                 try {
                     // skip items which are cached already, rewriting everything is slow at big folders
-                    val cachedMedia = oldMedia.toHashSet()
-                    val mediaToInsert = media
-                        .filterIsInstance<Medium>()
-                        .filter { it.deletedTS == 0L && !cachedMedia.contains(it) }
-                    mediaDB.insertAll(mediaToInsert)
+                    val cachedMedia = HashSet(oldMedia)
+                    val mediaToInsert = ArrayList<Medium>()
+                    var itemCount = 0
+                    media.forEach {
+                        if (it is Medium) {
+                            itemCount++
+                            if (it.deletedTS == 0L && it !in cachedMedia) {
+                                mediaToInsert.add(it)
+                            }
+                        }
+                    }
+                    if (mediaToInsert.isNotEmpty()) {
+                        mediaDB.insertAll(mediaToInsert)
+                    }
                     if (folderState != null) {
-                        mChangeDetector.saveState(folderState, media.count { it is Medium })
+                        mChangeDetector.saveState(folderState, itemCount)
                     }
                 } catch (e: Exception) {
                 }

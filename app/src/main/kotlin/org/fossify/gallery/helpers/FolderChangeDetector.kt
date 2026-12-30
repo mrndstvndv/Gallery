@@ -12,10 +12,7 @@ import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.getFavoritePaths
 import java.io.File
 
-/**
- * Remembers what a big folder looked like at its last full scan, so that the scan can be skipped if nothing changed since.
- * Has to be used on a background thread.
- */
+/** Remembers a big folder's last scan state so rescans can be skipped when unchanged. Background thread only. */
 class FolderChangeDetector(private val context: Context, private val path: String) {
     companion object {
         // scanning smaller folders is cheap, just do it every time
@@ -29,7 +26,8 @@ class FolderChangeDetector(private val context: Context, private val path: Strin
     /** Returns null if changes cannot be detected reliably. Has to be called before the scan starts. */
     @SuppressLint("NewApi")
     fun getCurrentState(): State? {
-        val isRegularFolder = path.startsWith("${context.internalStoragePath}/") && path != FAVORITES && path != RECYCLE_BIN
+        val isRegularFolder = path.startsWith("${context.internalStoragePath}/") &&
+            path != FAVORITES && path != RECYCLE_BIN
         // portraits are stored in subfolders, changes there do not affect the parent
         if (!isRPlus() || !isRegularFolder || config.filterMedia and TYPE_PORTRAITS != 0) {
             return null
@@ -61,10 +59,12 @@ class FolderChangeDetector(private val context: Context, private val path: Strin
         }
 
         val generation = saved.substringBefore('|').toLongOrNull() ?: return false
-        val (count, folder) = saved.substringAfter('|').split('|', limit = 2)
+        val rest = saved.substringAfter('|', "")
+        val count = rest.substringBefore('|')
+        val folder = rest.substringAfter('|', "")
         return folder == state.folder
-                && (itemCount == null || count == itemCount.toString())
-                && (generation == state.generation || !hasModifiedFiles(generation))
+            && (itemCount == null || count == itemCount.toString())
+            && (generation == state.generation || !hasModifiedFiles(generation))
     }
 
     fun saveState(state: State, itemCount: Int) {
@@ -85,7 +85,7 @@ class FolderChangeDetector(private val context: Context, private val path: Strin
                 "${MediaColumns.GENERATION_MODIFIED} > ? AND ${MediaColumns.DATA} LIKE ?",
                 arrayOf(sinceGeneration.toString(), "$path/%"),
                 null
-            )?.use { it.count > 0 } ?: true
+            )?.use { it.moveToFirst() } ?: true
         } catch (ignored: Exception) {
             true
         }

@@ -928,97 +928,92 @@ fun Context.getCachedMedia(
 ) {
     ensureBackgroundThread {
         val mediaFetcher = MediaFetcher(this)
-        val foldersToScan = if (path.isEmpty()) {
-            mediaFetcher.getFoldersToScan()
-        } else {
-            arrayListOf(path)
+        val media = loadCachedMediaFromDB(path, mediaFetcher)
+        val allowedTypes = when {
+            getVideosOnly -> TYPE_VIDEOS
+            getImagesOnly -> TYPE_IMAGES
+            else -> config.filterMedia
         }
-
-        var media = ArrayList<Medium>()
-        if (path == FAVORITES) {
-            media.addAll(mediaDB.getFavorites())
-        }
-
-        if (path == RECYCLE_BIN) {
-            media.addAll(getUpdatedDeletedMedia())
-        }
-
-        if (config.filterMedia and TYPE_PORTRAITS != 0) {
-            val foldersToAdd = ArrayList<String>()
-            for (folder in foldersToScan) {
-                val allFiles = File(folder).listFiles() ?: continue
-                allFiles.filter { it.name.startsWith("img_", true) && it.isDirectory }.forEach {
-                    foldersToAdd.add(it.absolutePath)
-                }
-            }
-            foldersToScan.addAll(foldersToAdd)
-        }
-
-        val shouldShowHidden = config.shouldShowHidden
-        foldersToScan.filter { path.isNotEmpty() || !config.isFolderProtected(it) }.forEach {
-            try {
-                val currMedia = mediaDB.getMediaFromPath(it)
-                media.addAll(currMedia)
-            } catch (ignored: Exception) {
-            }
-        }
-
-        if (!shouldShowHidden) {
-            // match MediaFetcher, hidden parents are fine here as the folder itself is known to be visible
-            media = media.filter {
-                if (path == FAVORITES) !it.path.contains("/.") else !it.isHidden()
-            } as ArrayList<Medium>
-        }
-
-        val filterMedia = config.filterMedia
-        media = (when {
-            getVideosOnly -> media.filter { it.type == TYPE_VIDEOS }
-            getImagesOnly -> media.filter { it.type == TYPE_IMAGES }
-            else -> media.filter {
-                (filterMedia and TYPE_IMAGES != 0 && it.type == TYPE_IMAGES)
-                        || (filterMedia and TYPE_VIDEOS != 0 && it.type == TYPE_VIDEOS)
-                        || (filterMedia and TYPE_GIFS != 0 && it.type == TYPE_GIFS)
-                        || (filterMedia and TYPE_RAWS != 0 && it.type == TYPE_RAWS)
-                        || (filterMedia and TYPE_SVGS != 0 && it.type == TYPE_SVGS)
-                        || (filterMedia and TYPE_PORTRAITS != 0 && it.type == TYPE_PORTRAITS)
-            }
-        }) as ArrayList<Medium>
+        filterCachedMedia(media, path, allowedTypes, config.shouldShowHidden)
 
         val pathToUse = path.ifEmpty { SHOW_ALL }
         mediaFetcher.sortMedia(media, config.getFolderSorting(pathToUse))
         val grouped = mediaFetcher.groupMedia(media, pathToUse)
-        callback(grouped.clone() as ArrayList<ThumbnailItem>)
-        if (!removeInvalid) {
-            return@ensureBackgroundThread
+        if (removeInvalid) {
+            callback(grouped.clone() as ArrayList<ThumbnailItem>)
+            removeInvalidCachedMedia(media)
+        } else {
+            callback(grouped)
         }
+    }
+}
 
-        val OTGPath = config.OTGPath
+private fun Context.loadCachedMediaFromDB(path: String, mediaFetcher: MediaFetcher): ArrayList<Medium> {
+    val foldersToScan = if (path.isEmpty()) mediaFetcher.getFoldersToScan() else arrayListOf(path)
+    if (config.filterMedia and TYPE_PORTRAITS != 0) {
+        val portraitFolders = foldersToScan.flatMap { folder ->
+            File(folder).listFiles()
+                ?.filter { it.name.startsWith("img_", true) && it.isDirectory }
+                ?.map { it.absolutePath }
+                ?: emptyList()
+        }
+        foldersToScan.addAll(portraitFolders)
+    }
 
+    val media = ArrayList<Medium>()
+    when (path) {
+        FAVORITES -> media.addAll(mediaDB.getFavorites())
+        RECYCLE_BIN -> media.addAll(getUpdatedDeletedMedia())
+    }
+
+    for (folder in foldersToScan) {
+        if (path.isEmpty() && config.isFolderProtected(folder)) {
+            continue
+        }
         try {
+            media.addAll(mediaDB.getMediaFromPath(folder))
+        } catch (ignored: Exception) {
+        }
+    }
+    return media
+}
+
+private fun filterCachedMedia(media: ArrayList<Medium>, path: String, allowedTypes: Int, showHidden: Boolean) {
+    val isFavorites = path == FAVORITES
+    // match MediaFetcher: hidden parents are fine here as the folder itself is known to be visible
+    media.retainAll {
+        val visible = showHidden || if (isFavorites) !it.path.contains("/.") else !it.isHidden()
+        visible && it.type and allowedTypes != 0
+    }
+}
+
+private fun Context.removeInvalidCachedMedia(media: List<Medium>) {
+    val otgPath = config.OTGPath
+    try {
+        // creating a new thread intentionally, do not reuse the common background thread
+        Thread {
             val mediaToDelete = ArrayList<Medium>()
-            // creating a new thread intentionally, do not reuse the common background thread
-            Thread {
-                media.filter { !getDoesFilePathExist(it.path, OTGPath) }.forEach {
+            media.forEach {
+                if (!getDoesFilePathExist(it.path, otgPath)) {
                     if (it.path.startsWith(recycleBinPath)) {
                         deleteDBPath(it.path)
                     } else {
                         mediaToDelete.add(it)
                     }
                 }
+            }
 
-                if (mediaToDelete.isNotEmpty()) {
-                    try {
-                        mediaDB.deleteMedia(*mediaToDelete.toTypedArray())
-
-                        mediaToDelete.filter { it.isFavorite }.forEach {
-                            favoritesDB.deleteFavoritePath(it.path)
-                        }
-                    } catch (ignored: Exception) {
+            if (mediaToDelete.isNotEmpty()) {
+                try {
+                    mediaDB.deleteMedia(*mediaToDelete.toTypedArray())
+                    mediaToDelete.filter { it.isFavorite }.forEach {
+                        favoritesDB.deleteFavoritePath(it.path)
                     }
+                } catch (ignored: Exception) {
                 }
-            }.start()
-        } catch (ignored: Exception) {
-        }
+            }
+        }.start()
+    } catch (ignored: Exception) {
     }
 }
 
