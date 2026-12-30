@@ -1259,9 +1259,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
                 if (!directory.isRecycleBin()) {
                     getCachedMedia(directory.path, getVideosOnly, getImagesOnly) {
+                        val curMediaSet = curMedia.toHashSet()
                         val mediaToDelete = ArrayList<Medium>()
                         it.forEach {
-                            if (!curMedia.contains(it)) {
+                            if (!curMediaSet.contains(it)) {
                                 val medium = it as? Medium
                                 val path = medium?.path
                                 if (path != null) {

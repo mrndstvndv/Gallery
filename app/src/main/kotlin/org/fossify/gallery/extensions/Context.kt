@@ -923,6 +923,7 @@ fun Context.getCachedMedia(
     path: String,
     getVideosOnly: Boolean = false,
     getImagesOnly: Boolean = false,
+    removeInvalid: Boolean = true,
     callback: (ArrayList<ThumbnailItem>) -> Unit
 ) {
     ensureBackgroundThread {
@@ -963,7 +964,10 @@ fun Context.getCachedMedia(
         }
 
         if (!shouldShowHidden) {
-            media = media.filter { !it.path.contains("/.") } as ArrayList<Medium>
+            // match MediaFetcher, hidden parents are fine here as the folder itself is known to be visible
+            media = media.filter {
+                if (path == FAVORITES) !it.path.contains("/.") else !it.isHidden()
+            } as ArrayList<Medium>
         }
 
         val filterMedia = config.filterMedia
@@ -984,6 +988,10 @@ fun Context.getCachedMedia(
         mediaFetcher.sortMedia(media, config.getFolderSorting(pathToUse))
         val grouped = mediaFetcher.groupMedia(media, pathToUse)
         callback(grouped.clone() as ArrayList<ThumbnailItem>)
+        if (!removeInvalid) {
+            return@ensureBackgroundThread
+        }
+
         val OTGPath = config.OTGPath
 
         try {

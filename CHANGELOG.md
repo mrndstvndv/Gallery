@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- Big folders now show their first items right away while the rest is loading
+- Big folders are no longer rescanned if nothing changed in them
+
+### Fixed
+- Fixed slow loading of included folders located inside hidden folders
 
 ## [1.14.3] - 2026-11-18
 ### Changed

@@ -34,8 +34,8 @@ class GetMediaAsynctask(
         val getProperFileSize = folderSorting and SORT_BY_SIZE != 0
         val favoritePaths = context.getFavoritePaths()
         val getVideoDurations = context.config.showThumbnailVideoDuration
-        val lastModifieds = if (getProperLastModified) mediaFetcher.getLastModifieds() else HashMap()
-        val dateTakens = if (getProperDateTaken) mediaFetcher.getDateTakens() else HashMap()
+        val lastModifieds = if (getProperLastModified) getLastModifieds() else HashMap()
+        val dateTakens = if (getProperDateTaken) getDateTakens() else HashMap()
 
         val media = if (showAll) {
             val foldersToScan = mediaFetcher.getFoldersToScan().filter { it != RECYCLE_BIN && it != FAVORITES && !context.config.isFolderProtected(it) }
@@ -58,6 +58,21 @@ class GetMediaAsynctask(
         }
 
         return mediaFetcher.groupMedia(media, pathToUse)
+    }
+
+    // query the whole MediaStore only if the files can come from multiple folders
+    private fun isSingleFolder() = !showAll && mPath != FAVORITES && mPath != RECYCLE_BIN
+
+    private fun getLastModifieds() = if (isSingleFolder()) {
+        mediaFetcher.getFolderLastModifieds(mPath)
+    } else {
+        mediaFetcher.getLastModifieds()
+    }
+
+    private fun getDateTakens() = if (isSingleFolder()) {
+        mediaFetcher.getFolderDateTakens(mPath)
+    } else {
+        mediaFetcher.getDateTakens()
     }
 
     override fun onPostExecute(media: ArrayList<ThumbnailItem>) {

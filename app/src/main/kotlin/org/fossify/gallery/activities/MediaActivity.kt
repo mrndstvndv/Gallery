@@ -45,6 +45,8 @@ import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.helpers.FAVORITES
 import org.fossify.commons.helpers.IS_FROM_GALLERY
 import org.fossify.commons.helpers.REQUEST_EDIT_IMAGE
+import org.fossify.commons.helpers.SORT_BY_NAME
+import org.fossify.commons.helpers.SORT_BY_PATH
 import org.fossify.commons.helpers.SORT_BY_RANDOM
 import org.fossify.commons.helpers.VIEW_TYPE_GRID
 import org.fossify.commons.helpers.VIEW_TYPE_LIST
@@ -87,9 +89,11 @@ import org.fossify.gallery.extensions.showRestoreConfirmationDialog
 import org.fossify.gallery.extensions.tryDeleteFileDirItem
 import org.fossify.gallery.extensions.updateWidgets
 import org.fossify.gallery.helpers.DIRECTORY
+import org.fossify.gallery.helpers.FolderChangeDetector
 import org.fossify.gallery.helpers.GET_ANY_INTENT
 import org.fossify.gallery.helpers.GET_IMAGE_INTENT
 import org.fossify.gallery.helpers.GET_VIDEO_INTENT
+import org.fossify.gallery.helpers.GROUP_BY_NONE
 import org.fossify.gallery.helpers.GridSpacingItemDecoration
 import org.fossify.gallery.helpers.IS_IN_RECYCLE_BIN
 import org.fossify.gallery.helpers.MAX_COLUMN_COUNT
@@ -104,6 +108,8 @@ import org.fossify.gallery.helpers.SHOW_RECYCLE_BIN
 import org.fossify.gallery.helpers.SHOW_TEMP_HIDDEN_DURATION
 import org.fossify.gallery.helpers.SKIP_AUTHENTICATION
 import org.fossify.gallery.helpers.SLIDESHOW_START_ON_ENTER
+import org.fossify.gallery.helpers.TYPE_IMAGES
+import org.fossify.gallery.helpers.TYPE_VIDEOS
 import org.fossify.gallery.helpers.VIDEO_PLAYER_APP
 import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
 import org.fossify.gallery.interfaces.MediaOperationsListener
@@ -134,6 +140,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mLastMediaHandler = Handler()
     private var mTempShowHiddenHandler = Handler()
     private var mCurrAsyncTask: GetMediaAsynctask? = null
+    private val mChangeDetector by lazy { FolderChangeDetector(applicationContext, mPath) }
     private var mZoomListener: MyRecyclerView.MyZoomListener? = null
 
     private var mStoredAnimateGifs = true
@@ -149,6 +156,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private val binding by viewBinding(ActivityMediaBinding::inflate)
 
     companion object {
+        private const val FIRST_PAGE_SIZE = 300
+        private const val DB_DELETE_CHUNK_SIZE = 500
+
         var mMedia = ArrayList<ThumbnailItem>()
     }
 
@@ -163,7 +173,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mAllowPickingMultiple = getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         }
 
-        binding.mediaRefreshLayout.setOnRefreshListener { getMedia() }
+        binding.mediaRefreshLayout.setOnRefreshListener { getMedia(forceRescan = true) }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
         } catch (e: Exception) {
@@ -652,35 +662,101 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun getMedia() {
+    private fun getMedia(forceRescan: Boolean = false) {
         if (mIsGettingMedia) {
             return
         }
 
         mIsGettingMedia = true
-        if (mLoadedInitialPhotos) {
-            startAsyncTask()
-        } else {
-            getCachedMedia(
-                mPath,
-                mIsGetVideoIntent && !mIsGetImageIntent,
-                mIsGetImageIntent && !mIsGetVideoIntent
-            ) {
-                if (it.isEmpty()) {
-                    runOnUiThread {
-                        binding.mediaRefreshLayout.isRefreshing = true
-                    }
-                } else {
-                    gotMedia(it, true)
-                }
+        val isInitialLoad = !mLoadedInitialPhotos
+        mLoadedInitialPhotos = true
+        ensureBackgroundThread {
+            if (isInitialLoad) {
+                showFirstPage()
+                loadCachedMedia(forceRescan)
+            } else if (!forceRescan && isFolderUnchanged()) {
+                loadCachedMedia(false)
+            } else {
                 startAsyncTask()
             }
         }
+    }
 
-        mLoadedInitialPhotos = true
+    private fun isPickIntent() = mIsGetImageIntent || mIsGetVideoIntent || mIsGetAnyIntent
+
+    private fun getFolderState() = if (mShowAll || isPickIntent()) null else mChangeDetector.getCurrentState()
+
+    private fun isFolderUnchanged(itemCount: Int? = null) = mChangeDetector.isUnchanged(getFolderState(), itemCount)
+
+    // big folders take a while to load even from the cache, so show the first items while the rest is loading
+    private fun showFirstPage() {
+        if (!isFirstPageSupported()) {
+            return
+        }
+
+        val types = when {
+            mIsGetVideoIntent && !mIsGetImageIntent -> TYPE_VIDEOS
+            mIsGetImageIntent && !mIsGetVideoIntent -> TYPE_IMAGES
+            else -> config.filterMedia
+        }
+
+        val firstPage = try {
+            mediaDB.getFirstMediaFromPath(
+                path = mPath,
+                types = types,
+                showHidden = config.shouldShowHidden,
+                sorting = config.getFolderSorting(mPath),
+                limit = FIRST_PAGE_SIZE
+            )
+        } catch (ignored: Exception) {
+            return
+        }
+
+        if (firstPage.isEmpty()) {
+            return
+        }
+
+        mMedia = ArrayList(firstPage)
+        runOnUiThread {
+            if (!isDestroyed) {
+                binding.loadingIndicator.hide()
+                setupAdapter()
+            }
+        }
+    }
+
+    private fun isFirstPageSupported(): Boolean {
+        val isSingleFolder = !mShowAll && mPath !in arrayOf("", FAVORITES, RECYCLE_BIN)
+        val unsupportedSortings = SORT_BY_NAME or SORT_BY_PATH or SORT_BY_RANDOM
+        return isSingleFolder
+                && config.getFolderSorting(mPath) and unsupportedSortings == 0
+                && config.getFolderGrouping(mPath) and GROUP_BY_NONE != 0
+    }
+
+    private fun loadCachedMedia(forceRescan: Boolean) {
+        getCachedMedia(
+            path = mPath,
+            getVideosOnly = mIsGetVideoIntent && !mIsGetImageIntent,
+            getImagesOnly = mIsGetImageIntent && !mIsGetVideoIntent,
+            // scanning a single folder removes the invalid items too
+            removeInvalid = mShowAll || mPath == FAVORITES || mPath == RECYCLE_BIN
+        ) {
+            if (it.isEmpty()) {
+                runOnUiThread {
+                    binding.mediaRefreshLayout.isRefreshing = true
+                }
+            } else {
+                gotMedia(it, true)
+            }
+
+            if (forceRescan || it.isEmpty() || !isFolderUnchanged(it.count { item -> item is Medium })) {
+                startAsyncTask()
+            }
+        }
     }
 
     private fun startAsyncTask() {
+        val folderState = getFolderState()
         mCurrAsyncTask?.stopFetching()
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
@@ -693,21 +769,22 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 val oldMedia = mMedia.clone() as ArrayList<ThumbnailItem>
                 val newMedia = it
                 try {
-                    gotMedia(newMedia, false)
+                    gotMedia(newMedia, false, folderState)
 
                     // remove cached files that are no longer valid for whatever reason
-                    val newPaths = newMedia.mapNotNull { it as? Medium }.map { it.path }
-                    oldMedia
-                        .mapNotNull { it as? Medium }
-                        .filter { !newPaths.contains(it.path) }
-                        .forEach {
-                            if (mPath == FAVORITES && getDoesFilePathExist(it.path)) {
-                                favoritesDB.deleteFavoritePath(it.path)
-                                mediaDB.updateFavorite(it.path, false)
-                            } else {
-                                mediaDB.deleteMediumPath(it.path)
-                            }
-                        }
+                    val newPaths = newMedia.mapNotNull { (it as? Medium)?.path }.toHashSet()
+                    val (unfavorited, invalid) = oldMedia
+                        .mapNotNull { (it as? Medium)?.path }
+                        .filter { !newPaths.contains(it) }
+                        .partition { mPath == FAVORITES && getDoesFilePathExist(it) }
+
+                    unfavorited.forEach {
+                        favoritesDB.deleteFavoritePath(it)
+                        mediaDB.updateFavorite(it, false)
+                    }
+                    invalid.chunked(DB_DELETE_CHUNK_SIZE).forEach {
+                        mediaDB.deleteMediumPaths(it)
+                    }
                 } catch (e: Exception) {
                 }
             }
@@ -1002,9 +1079,14 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         )
     }
 
-    private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean) {
+    private fun gotMedia(
+        media: ArrayList<ThumbnailItem>,
+        isFromCache: Boolean,
+        folderState: FolderChangeDetector.State? = null
+    ) {
         mIsGettingMedia = false
         checkLastMediaChanged()
+        val oldMedia = mMedia
         mMedia = media
 
         runOnUiThread {
@@ -1023,11 +1105,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         mLatestMediaId = getLatestMediaId()
         mLatestMediaDateId = getLatestMediaByDateId()
         if (!isFromCache) {
-            val mediaToInsert = mMedia
-                .filter { it is Medium && it.deletedTS == 0L }.map { it as Medium }
             Thread {
                 try {
+                    // skip items which are cached already, rewriting everything is slow at big folders
+                    val cachedMedia = oldMedia.toHashSet()
+                    val mediaToInsert = media
+                        .filterIsInstance<Medium>()
+                        .filter { it.deletedTS == 0L && !cachedMedia.contains(it) }
                     mediaDB.insertAll(mediaToInsert)
+                    if (folderState != null) {
+                        mChangeDetector.saveState(folderState, media.count { it is Medium })
+                    }
                 } catch (e: Exception) {
                 }
             }.start()
@@ -1102,7 +1190,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     override fun refreshItems() {
-        getMedia()
+        getMedia(forceRescan = true)
     }
 
     override fun selectedPaths(paths: ArrayList<String>) {

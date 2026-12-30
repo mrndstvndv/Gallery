@@ -44,6 +44,16 @@ class Config(context: Context) : BaseConfig(context) {
         prefs.edit().remove(GROUP_FOLDER_PREFIX + path.lowercase(Locale.getDefault())).apply()
     }
 
+    fun saveFolderScanState(path: String, state: String) {
+        prefs.edit().putString(SCAN_STATE_FOLDER_PREFIX + path, state).apply()
+    }
+
+    fun getFolderScanState(path: String) = prefs.getString(SCAN_STATE_FOLDER_PREFIX + path, "")!!
+
+    fun removeFolderScanState(path: String) {
+        prefs.edit().remove(SCAN_STATE_FOLDER_PREFIX + path).apply()
+    }
+
     fun hasCustomGrouping(path: String) = prefs.contains(GROUP_FOLDER_PREFIX + path.lowercase(Locale.getDefault()))
 
     fun saveFolderViewType(path: String, value: Int) {
